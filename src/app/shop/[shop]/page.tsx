@@ -433,6 +433,7 @@ interface HistoryDrawerProps {
 
 function HistoryDrawer({ open, onClose, onViewOrder, loadingId }: HistoryDrawerProps) {
   const { orders, clearHistory } = useOrderHistoryStore();
+  const [showConfirmClear, setShowConfirmClear] = useState(false);
 
   if (!open) return null;
 
@@ -475,16 +476,35 @@ function HistoryDrawer({ open, onClose, onViewOrder, loadingId }: HistoryDrawerP
                 Order History
               </h2>
               {orders.length > 0 && (
-                <button
-                  onClick={() => {
-                    if (confirm("Clear all order history?")) {
-                      clearHistory();
-                    }
-                  }}
-                  className="text-xs font-bold text-red-500 hover:text-red-600 transition-colors"
-                >
-                  Clear History
-                </button>
+                showConfirmClear ? (
+                  <div className="flex items-center gap-2 animate-fade-in">
+                    <span className="text-xs font-bold" style={{ color: "var(--brand-amber)" }}>Sure?</span>
+                    <button
+                      onClick={() => {
+                        clearHistory();
+                        setShowConfirmClear(false);
+                      }}
+                      className="text-xs font-bold text-red-500 hover:text-red-600 transition-colors px-2 py-0.5 rounded-lg"
+                      style={{ background: "rgba(239, 68, 68, 0.1)" }}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      onClick={() => setShowConfirmClear(false)}
+                      className="text-xs font-bold transition-colors"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setShowConfirmClear(true)}
+                    className="text-xs font-bold text-red-500 hover:text-red-600 transition-colors"
+                  >
+                    Clear History
+                  </button>
+                )
               )}
             </div>
 
