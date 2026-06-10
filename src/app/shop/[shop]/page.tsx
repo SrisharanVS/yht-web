@@ -10,6 +10,8 @@ import { useDeviceId } from "@/hooks/useDeviceId";
 import { useAblyChannel } from "@/hooks/useAbly";
 import type { Dish, Category, Order, OrderType } from "@/types";
 import { APP_NAME } from "@/lib/constants";
+import { useOrderHistoryStore } from "@/store/orderHistoryStore";
+
 
 // ── Order Type Toggle ─────────────────────────────────────────────────────────
 
@@ -420,6 +422,137 @@ function OrderStatusDisplay({
   );
 }
 
+// ── Order History Drawer ───────────────────────────────────────────────────────
+
+interface HistoryDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  onViewOrder: (id: string) => void;
+  loadingId: string | null;
+}
+
+function HistoryDrawer({ open, onClose, onViewOrder, loadingId }: HistoryDrawerProps) {
+  const { orders, clearHistory } = useOrderHistoryStore();
+
+  if (!open) return null;
+
+  const statusColors: Record<string, string> = {
+    PENDING_ACCEPTANCE: "var(--brand-amber)",
+    ACTIVE: "#22c55e",
+    PARTIALLY_COMPLETED: "#3b82f6",
+    COMPLETED: "#22c55e",
+    EXPIRED: "#ef4444",
+    REJECTED: "#ef4444",
+  };
+
+  const statusLabels: Record<string, string> = {
+    PENDING_ACCEPTANCE: "Waiting",
+    ACTIVE: "Preparing",
+    PARTIALLY_COMPLETED: "Part-Ready",
+    COMPLETED: "Served",
+    EXPIRED: "Expired",
+    REJECTED: "Rejected",
+  };
+
+  return (
+    <div className="fixed inset-0 z-50" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      {/* Backdrop */}
+      <div className="absolute inset-0" style={{ background: "rgba(0,0,0,0.6)" }} onClick={onClose} />
+
+      {/* Drawer */}
+      <div className="absolute bottom-0 left-0 right-0 rounded-t-3xl animate-slide-up"
+        style={{ background: "var(--bg-elevated)", maxHeight: "85vh", overflow: "hidden" }}>
+
+        {/* Handle */}
+        <div className="flex justify-center pt-3 pb-1">
+          <div className="w-10 h-1 rounded-full" style={{ background: "var(--bg-border)" }} />
+        </div>
+
+        <div className="overflow-y-auto pb-6" style={{ maxHeight: "calc(85vh - 40px)" }}>
+          <div className="px-4">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-xl font-black" style={{ color: "var(--text-primary)" }}>
+                Order History
+              </h2>
+              {orders.length > 0 && (
+                <button
+                  onClick={() => {
+                    if (confirm("Clear all order history?")) {
+                      clearHistory();
+                    }
+                  }}
+                  className="text-xs font-bold text-red-500 hover:text-red-600 transition-colors"
+                >
+                  Clear History
+                </button>
+              )}
+            </div>
+
+            {orders.length === 0 ? (
+              <div className="text-center py-12">
+                <span className="text-4xl">📜</span>
+                <p className="text-sm font-semibold mt-3" style={{ color: "var(--text-secondary)" }}>
+                  No orders placed yet.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {orders.map((order) => {
+                  const dateStr = new Date(order.createdAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  });
+                  const isCurLoading = loadingId === order.id;
+
+                  return (
+                    <div
+                      key={order.id}
+                      onClick={() => !isCurLoading && onViewOrder(order.id)}
+                      className={`flex items-center justify-between p-3.5 rounded-xl cursor-pointer transition-all ${
+                        isCurLoading ? "opacity-60" : "hover:opacity-90"
+                      }`}
+                      style={{
+                        background: "var(--bg-card)",
+                        border: "1px solid var(--bg-border)",
+                      }}
+                    >
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-black text-sm" style={{ color: "var(--text-primary)" }}>
+                            Order #{order.orderNumber}
+                          </span>
+                          <span className="text-xs px-2 py-0.5 rounded-full font-bold" style={{
+                            background: "rgba(255,255,255,0.05)",
+                            color: statusColors[order.status] || "var(--text-secondary)",
+                          }}>
+                            {statusLabels[order.status] || order.status}
+                          </span>
+                        </div>
+                        <div className="text-xs mt-1" style={{ color: "var(--text-muted)" }}>
+                          {order.type === "DINING" ? "🍽️ Dine In" : "📦 Takeaway"} • {dateStr}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="font-black text-sm" style={{ color: "var(--brand-amber)" }}>
+                          ₹{order.totalPrice}
+                        </span>
+                        <span className="text-lg" style={{ color: "var(--text-muted)" }}>
+                          {isCurLoading ? "⏳" : "→"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function ShopPage({ params }: { params: Promise<{ shop: string }> }) {
   const { shop } = use(params);
   const [dishes, setDishes] = useState<Dish[]>([]);
@@ -429,6 +562,47 @@ export default function ShopPage({ params }: { params: Promise<{ shop: string }>
   const [cartOpen, setCartOpen] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
+
+  const { orders: historyOrders, updateOrderStatus } = useOrderHistoryStore();
+
+  async function refreshActiveOrders() {
+    const activeStatuses = ["PENDING_ACCEPTANCE", "ACTIVE", "PARTIALLY_COMPLETED"];
+    const activeOrders = historyOrders.filter((o) => activeStatuses.includes(o.status));
+    
+    await Promise.all(
+      activeOrders.map(async (o) => {
+        try {
+          const res = await fetch(`/api/orders/${o.id}`);
+          const data = await res.json();
+          if (data.success) {
+            updateOrderStatus(o.id, data.data.status);
+          }
+        } catch (err) {
+          console.warn("Failed to refresh status for order", o.id, err);
+        }
+      })
+    );
+  }
+
+  async function openOrderFromHistory(orderId: string) {
+    setLoadingHistoryId(orderId);
+    try {
+      const res = await fetch(`/api/orders/${orderId}`);
+      const data = await res.json();
+      if (data.success) {
+        setPlacedOrder(data.data);
+        setHistoryOpen(false);
+      } else {
+        alert("Failed to load order details");
+      }
+    } catch {
+      alert("Network error loading order");
+    } finally {
+      setLoadingHistoryId(null);
+    }
+  }
 
   const deviceId = useDeviceId();
   const { addItem, removeItem, items: cartItems, orderType, setOrderType, totalItems } = useCartStore();
@@ -453,6 +627,12 @@ export default function ShopPage({ params }: { params: Promise<{ shop: string }>
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    if (mounted && historyOrders.length > 0) {
+      refreshActiveOrders();
+    }
+  }, [mounted]);
+
   const filteredDishes = activeCategory === "all"
     ? dishes
     : dishes.filter((d) => d.categoryId === activeCategory);
@@ -467,19 +647,37 @@ export default function ShopPage({ params }: { params: Promise<{ shop: string }>
 
         {/* Shop name + type toggle */}
         <div className="max-w-lg mx-auto">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center text-xl flex-shrink-0"
-              style={{ background: "linear-gradient(135deg, #f59e0b, #ea580c)" }}>
-              🍛
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center text-xl flex-shrink-0"
+                style={{ background: "linear-gradient(135deg, #f59e0b, #ea580c)" }}>
+                🍛
+              </div>
+              <div>
+                <h1 className="text-lg font-black leading-tight" style={{ color: "var(--text-primary)" }}>
+                  {APP_NAME}
+                </h1>
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  Fresh street food • Order #{shop}
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-black leading-tight" style={{ color: "var(--text-primary)" }}>
-                {APP_NAME}
-              </h1>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Fresh street food • Order #{shop}
-              </p>
-            </div>
+
+            <button
+              onClick={() => {
+                setHistoryOpen(true);
+                refreshActiveOrders();
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+              style={{
+                background: "var(--bg-elevated)",
+                color: "var(--text-primary)",
+                border: "1px solid var(--bg-border)",
+              }}
+            >
+              <span>📜</span>
+              <span>History</span>
+            </button>
           </div>
 
           <OrderTypeToggle value={orderType} onChange={setOrderType} />
@@ -571,6 +769,15 @@ export default function ShopPage({ params }: { params: Promise<{ shop: string }>
         onOrderPlaced={(order) => {
           setPlacedOrder(order);
           setCartOpen(false);
+          // Save to history store
+          useOrderHistoryStore.getState().addOrder({
+            id: order.id,
+            orderNumber: order.orderNumber.toString(),
+            type: order.type,
+            createdAt: new Date().toISOString(),
+            status: order.status,
+            totalPrice: order.items.reduce((sum: number, item: any) => sum + (item.dish?.price ?? 0) * item.quantity, 0),
+          });
         }}
         deviceId={deviceId}
       />
@@ -581,6 +788,16 @@ export default function ShopPage({ params }: { params: Promise<{ shop: string }>
           order={placedOrder}
           deviceId={deviceId}
           onDismiss={() => setPlacedOrder(null)}
+        />
+      )}
+
+      {/* History drawer */}
+      {mounted && (
+        <HistoryDrawer
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          onViewOrder={openOrderFromHistory}
+          loadingId={loadingHistoryId}
         />
       )}
     </div>
