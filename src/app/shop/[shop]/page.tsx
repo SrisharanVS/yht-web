@@ -3,7 +3,7 @@
 // Customer Shop Page — /shop/[shop]
 // QR → land here → browse menu → add to cart → place order → see 3-digit number
 
-import { useEffect, useState, use } from "react";
+import { useEffect, useState, use, useRef } from "react";
 import Image from "next/image";
 import { useCartStore } from "@/store/cartStore";
 import { useDeviceId } from "@/hooks/useDeviceId";
@@ -306,6 +306,16 @@ function OrderStatusDisplay({
 }) {
   const [status, setStatus] = useState(order.status);
   const [items, setItems] = useState(order.items);
+  const fetchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Clear timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (fetchTimeoutRef.current) {
+        clearTimeout(fetchTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Subscribe to this order's real-time updates
   useAblyChannel(deviceId, `order:${order.id}`,
@@ -331,14 +341,33 @@ function OrderStatusDisplay({
         setItems((prev) => prev.map((item) => ({ ...item, completed: true })));
       }
 
+      // Clear any pending timeout to debounce overlapping fetches
+      if (fetchTimeoutRef.current) {
+        clearTimeout(fetchTimeoutRef.current);
+      }
+
       // Fetch from database with a 500ms delay to allow server sync to complete first (preventing race condition)
-      setTimeout(() => {
+      fetchTimeoutRef.current = setTimeout(() => {
         fetch(`/api/orders/${order.id}`)
           .then((r) => r.json())
           .then((res) => {
             if (res.success) {
-              setStatus(res.data.status);
-              setItems(res.data.items);
+              setStatus((currentStatus) => {
+                // Prevent downgrade if UI already transitioned to COMPLETED
+                if (currentStatus === "COMPLETED" && res.data.status !== "COMPLETED") {
+                  return currentStatus;
+                }
+                return res.data.status;
+              });
+
+              setItems((currentItems) => {
+                // Prevent overwriting completed items if the UI is already in COMPLETED status
+                const allCompletedInUI = currentItems.every((item) => item.completed);
+                if (allCompletedInUI) {
+                  return currentItems;
+                }
+                return res.data.items;
+              });
             }
           });
       }, 500);

@@ -84,6 +84,9 @@ export async function PATCH(
     const { status, items } = body;
 
     const updated = await prisma.$transaction(async (tx) => {
+      // Lock the order row to serialize concurrent updates to the same order
+      await tx.$executeRaw`SELECT 1 FROM "Order" WHERE id = ${id} FOR UPDATE`;
+
       // 1. Update items if provided
       if (items && Array.isArray(items)) {
         for (const item of items) {
@@ -97,9 +100,40 @@ export async function PATCH(
         }
       }
 
-      // 2. Update order status if provided
+      // 2. Determine and update order status
       const updateData: any = {};
-      if (status) {
+
+      if (items && Array.isArray(items)) {
+        // Recalculate status based on the database state of all items of this order
+        const allItems = await tx.orderItem.findMany({
+          where: { orderId: id },
+        });
+        const allCompleted = allItems.every((i) => i.completed);
+        const anyCompleted = allItems.some((i) => i.completed);
+
+        // Fetch current status to check if it's in a modifiable state
+        const currentOrder = await tx.order.findUnique({
+          where: { id },
+          select: { status: true },
+        });
+
+        if (currentOrder && ["PENDING_ACCEPTANCE", "ACTIVE", "PARTIALLY_COMPLETED", "COMPLETED"].includes(currentOrder.status)) {
+          let computedStatus: OrderStatus = "ACTIVE";
+          if (allItems.length > 0) {
+            if (allCompleted) {
+              computedStatus = "COMPLETED";
+            } else if (anyCompleted) {
+              computedStatus = "PARTIALLY_COMPLETED";
+            }
+          }
+          
+          updateData.status = computedStatus;
+          if (computedStatus === "COMPLETED") {
+            updateData.completedAt = new Date();
+          }
+        }
+      } else if (status) {
+        // Direct status update if no items were provided (e.g. for accept/reject/expire)
         updateData.status = status;
         if (status === "ACTIVE") {
           updateData.acceptedAt = new Date();
